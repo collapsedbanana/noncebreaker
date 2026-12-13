@@ -32,7 +32,7 @@ experiments/
   figures.py        figures du rapport
   run_all.py        enchaîne les expériences longues
 tests/              tests pytest (socle, point 5)
-rapport/            RAPPORT.md, journaux, figures
+rapport/            RAPPORT.pdf, journaux, figures
 ```
 
 ## Utilisation
@@ -59,4 +59,4 @@ python -u experiments/run_all.py
 - Fuite temporelle : la clé tombe à partir des signatures les plus rapides ;
   après échelle de Montgomery + RFC 6979, l'attaque échoue.
 
-Détails, mesures et figures : [rapport/RAPPORT.md](rapport/RAPPORT.md).
+Détails, mesures et figures : [rapport/RAPPORT.pdf](rapport/RAPPORT.pdf).
