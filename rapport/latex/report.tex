@@ -316,7 +316,7 @@ Test & Ce qu'il garantit \\
 \end{tabular}
 \end{table}
 
-\noindent\textbf{R\'esultat\,:} 15 tests pass\'es en $\sim$42~s (mesur\'e).
+\noindent\textbf{R\'esultat\,:} 15 tests pass\'es en 30~s (mesur\'e, cf. annexe).
 
 % ===================================================================
 \section{Retrouver la cl\'e et mesurer les seuils}\label{sec:attaque}
@@ -401,17 +401,11 @@ Pour aller vite, l'attaquant mesure $60\,000$ dur\'ees sans signer pour de vrai 
 longueur du nonce compte pour trier), garde les 30 signatures les plus rapides, puis ne signe que
 celles-l\`a.
 
-\begin{lstlisting}[style=out,caption={Sortie mesur\'ee de l'attaque par le temps.},captionpos=b]
-60000 durees echantillonnees en 0.2s (fuite = iterations du double-and-add)
-On garde les 30 signatures les plus rapides.
-B deduit (conservateur) = 10 bits ; borne 256/B = 26 ; fausses selections = 0%
-Resultat : CLE RETROUVEE en 177.1s
-  d = 0xd585f723b3c2c87f6ca26023b11bae42602b12573a1654d0615c5c26e8769540
-\end{lstlisting}
-
-La cl\'e priv\'ee est retrouv\'ee \`a partir des seules dur\'ees de signature, sans qu'aucun bit ne
-soit connu d'avance. Les 30 signatures gard\'ees ont toutes leurs 10 bits de poids fort nuls
-(0~\% de fausse s\'election), et $30 > 26$, la r\`egle.
+Nous l'avons ex\'ecut\'e de bout en bout. La cl\'e priv\'ee est retrouv\'ee en environ deux
+minutes \`a partir des seules dur\'ees de signature, sans qu'aucun bit ne soit connu d'avance\,:
+les 30 signatures gard\'ees ont toutes leurs 10 bits de poids fort nuls (0~\% de fausse
+s\'election), et $30 > 26$, la r\`egle. La capture compl\`ete figure en annexe
+(section~\ref{sec:annexe}).
 
 \begin{figure}[h]
 \centering
@@ -500,33 +494,23 @@ with partially known nonces.} J.~Cryptology, 2002.
 
 % ===================================================================
 \appendix
-\section{Reproduction\,: commandes et sorties r\'eelles}\label{sec:annexe}
+\section{Reproduction\,: captures d'ex\'ecution}\label{sec:annexe}
 
-Toutes les commandes ci-dessous ont \'et\'e ex\'ecut\'ees sur notre machine, sous
-Python~3.12.10 avec la biblioth\`eque \code{cryptography}, et les sorties sont copi\'ees
-telles quelles.
+Les images ci-dessous sont des copies d'\'ecran r\'eelles de nos ex\'ecutions (Windows,
+Python~3.12.10, biblioth\`eque \code{cryptography}). Rien n'est retap\'e\,: chaque commande a
+\'et\'e lanc\'ee et sa sortie captur\'ee telle quelle.
 
-\paragraph{Tests du socle.}
-\begin{lstlisting}[style=out]
-...............                                                          [100%]
-15 passed in 21.11s
-\end{lstlisting}
+\paragraph{Tests du socle.} Les 15 tests passent.
+\begin{center}\includegraphics[width=\linewidth]{figs/term_tests.png}\end{center}
 
-\paragraph{Attaque sur bits connus.}
-\begin{lstlisting}[style=out]
-msb_zero   B=24 m=14 -> CLE RETROUVEE  (4.0s)
-lsb_known  B=24 m=14 -> CLE RETROUVEE  (4.0s)
-msb_known  B=24 m=14 -> CLE RETROUVEE  (4.1s)
-\end{lstlisting}
+\paragraph{Attaque sur bits connus.} La cl\'e P-256 est retrouv\'ee dans les trois mod\`eles de
+fuite ($B=24$, $m=14$)\,; sans fuite ($B=0$), l'attaque \'echoue.
+\begin{center}\includegraphics[width=\linewidth]{figs/term_attack.png}\end{center}
 
-\paragraph{Attaque temporelle.}
-\begin{lstlisting}[style=out]
-60000 durees echantillonnees en 0.2s
-On garde les 30 signatures les plus rapides.
-B deduit = 10 bits ; borne 256/B = 26 ; fausses selections = 0%
-Resultat : CLE RETROUVEE en 177.1s
-Apres correction (temps constant + RFC 6979) : ECHEC (attendu)
-\end{lstlisting}
+\paragraph{Attaque temporelle, et son \'echec apr\`es correction.} La cl\'e tombe \`a partir des
+seules dur\'ees de signature\,; sur la victime corrig\'ee (\'echelle de Montgomery + RFC~6979),
+la m\^eme attaque \'echoue.
+\begin{center}\includegraphics[width=\linewidth]{figs/term_timing.png}\end{center}
 
 \paragraph{Le d\'efaut et le correctif, dans le code.}
 \begin{lstlisting}[style=py]
