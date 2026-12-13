@@ -1,0 +1,11 @@
+=== Attaque temporelle (victime vulnerable) ===
+60000 durees echantillonnees en 0.2s (nonce uniforme ; fuite = nombre d'iterations du double-and-add)
+On garde les 30 signatures les plus rapides, puis on ne signe que celles-la.
+B deduit (conservateur) = 10 bits ; borne 256/B = 26 ; fausses selections = 0%
+Resultat : CLE RETROUVEE en 177.1s
+  d retrouve = 0xd585f723b3c2c87f6ca26023b11bae42602b12573a1654d0615c5c26e8769540
+
+=== Meme attaque apres correction (ladder temps constant + RFC 6979) ===
+2000 durees : ecart = 3.2 (uniquement le bruit, independant de k)
+B deduit du timing = 0 (nonces pleine longueur : aucun signal)
+Resultat : ECHEC (attendu)
