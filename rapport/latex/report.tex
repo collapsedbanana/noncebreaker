@@ -3,7 +3,9 @@
 % ---- moteur XeTeX (Tectonic) : Latin Modern via lmodern ----
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
+\usepackage{microtype}
 \usepackage[french]{babel}
+\setlength{\emergencystretch}{2em}
 
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{booktabs}
@@ -500,8 +502,9 @@ with partially known nonces.} J.~Cryptology, 2002.
 \appendix
 \section{Reproduction\,: commandes et sorties r\'eelles}\label{sec:annexe}
 
-Tout ce qui suit a \'et\'e ex\'ecut\'e sur notre machine (Python~3.12.10, biblioth\`eque
-\code{cryptography}). Les sorties sont copi\'ees telles quelles.
+Toutes les commandes ci-dessous ont \'et\'e ex\'ecut\'ees sur notre machine, sous
+Python~3.12.10 avec la biblioth\`eque \code{cryptography}, et les sorties sont copi\'ees
+telles quelles.
 
 \paragraph{Tests du socle.}
 \begin{lstlisting}[style=out]
