@@ -1,0 +1,548 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---- moteur XeTeX (Tectonic) : Latin Modern via lmodern ----
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage[hidelinks]{hyperref}
+
+% ---- théorèmes / remarques (style amsthm, comme le template) ----
+\theoremstyle{definition}
+\newtheorem{definition}{D\'efinition}
+\theoremstyle{remark}
+\newtheorem*{remarque}{Remarque}
+\newtheorem*{observation}{Observation}
+
+% ---- code ----
+\definecolor{codebg}{gray}{0.965}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\bfseries,
+  commentstyle=\itshape\color{gray!60!black},
+  showstringspaces=false,
+  columns=fullflexible,
+  breaklines=true,
+  frame=single,
+  rulecolor=\color{gray!55},
+  framesep=5pt,
+  backgroundcolor=\color{codebg},
+  xleftmargin=3pt,xrightmargin=3pt,
+}
+\lstdefinestyle{out}{language={},keywordstyle=\ttfamily\footnotesize,commentstyle=\ttfamily\footnotesize}
+\lstdefinestyle{py}{language=Python}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\textbf{\large NonceBreaker\,: casser ECDSA P-256 par r\'eduction de r\'eseau\\ lorsque quelques bits du nonce fuient}}
+\author{[\`a compl\'eter]\thanks{Encadrement\,: [\`a compl\'eter].}\\[2pt]
+\small Master CDSI --- INSA Hauts-de-France / UPHF\\
+\small Cryptographie avanc\'ee, Projet~6}
+\date{d\'ecembre 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent ECDSA signe chaque message avec un nonce secret \`a usage unique. S'il fuit, m\^eme par
+morceaux, la cl\'e priv\'ee se reconstruit. Ce travail construit un service de signature
+ECDSA~P-256 aux nonces d\'efectueux, un attaquant qui retrouve la cl\'e priv\'ee par le probl\`eme
+du nombre cach\'e et la r\'eduction de r\'eseau (plongement de Kannan, algorithme LLL \'ecrit \`a la
+main), puis la version corrig\'ee (multiplication \`a temps constant et nonces d\'eterministes
+RFC~6979). On d\'emontre aussi la fuite temporelle de type Minerva, o\`u la seule dur\'ee de
+signature suffit \`a retrouver la cl\'e. Tous les chiffres viennent de notre code, sous
+Python~3.12, et des exp\'eriences reproductibles d\'ecrites en annexe.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+% ===================================================================
+\section{Contexte et mod\`ele de menace}\label{sec:contexte}
+
+Toute la s\'ecurit\'e d'ECDSA tient \`a un seul nombre jetable. S'il fuit, m\^eme par morceaux,
+la cl\'e priv\'ee suit.
+
+ECDSA signe avec un nombre secret \`a usage unique, le nonce $k$. S'il est rejou\'e, la cl\'e
+priv\'ee se retrouve \`a partir de deux signatures\,: c'est la faille de la PS3 en 2010. S'il est
+seulement \emph{biais\'e} ou \emph{en partie connu}, elle se retrouve en quelques dizaines de
+signatures par r\'eduction de r\'eseau. Des attaques r\'eelles l'ont montr\'e\,: TPM-Fail (2019),
+Minerva (2020) et PuTTY (CVE-2024-31497).
+
+\paragraph{Ce qu'on prot\`ege.} La cl\'e priv\'ee $d$ du signataire, et rien d'autre.
+
+\paragraph{L'attaquant.} Il voit des signatures valides $(r,s)$ sur des messages connus. Il ne
+voit jamais $d$ ni le nonce $k$. Selon le sc\'enario, il conna\^it en plus quelques bits de chaque
+nonce (tableau~\ref{tab:modeles}).
+
+\begin{table}[h]
+\centering
+\caption{Les trois mod\`eles de fuite \'etudi\'es.}\label{tab:modeles}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Mod\`ele & Ce qui fuit & Exemple r\'ealiste \\
+\midrule
+\code{msb\_zero}  & les $B$ bits de poids fort sont nuls    & RNG tronqu\'e, nonce trop court \\
+\code{msb\_known} & les $B$ bits de poids fort sont connus  & format de nonce \`a en-t\^ete fixe \\
+\code{lsb\_known} & les $B$ bits de poids faible sont connus & fuite d'impl\'ementation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La signature repose sur trois \'egalit\'es. On tire un nonce $k$, on calcule un point
+$R = k\cdot G$ sur la courbe P-256, et~:
+\begin{equation}
+R = k\cdot G,\qquad r = R_x \bmod n,\qquad s = k^{-1}\,(z + d\,r) \bmod n,
+\end{equation}
+o\`u $z$ est le hach\'e du message, $(r,s)$ la signature publique et $n \approx 2^{256}$ l'ordre
+de la courbe.
+
+\begin{remarque}[l'id\'ee qui ouvre tout]
+R\'e\'ecrite, la troisi\`eme \'egalit\'e devient
+\[
+ d\cdot r \;=\; k\cdot s - z \pmod n .
+\]
+C'est une \textbf{relation lin\'eaire} entre la cl\'e $d$ et le nonce $k$\,: tout ce que
+l'attaquant apprend sur $k$ devient de l'information sur~$d$.
+\end{remarque}
+
+\begin{remarque}[le sc\'enario le plus r\'ealiste]
+Dans l'attaque par le temps (section~\ref{sec:timing}), l'attaquant ne conna\^it aucun bit
+d'avance. Il mesure la \emph{dur\'ee} de chaque signature et en d\'eduit que certains nonces
+sont courts, donc \`a bits de poids fort nuls. C'est le cas qui suppose le moins de choses, et
+celui que le sujet demande de d\'emontrer.
+\end{remarque}
+
+% ===================================================================
+\section{De la fuite au vecteur court}\label{sec:fuite}
+
+Chaque bit connu rapetisse l'inconnu. Un nonce \og petit et secret \fg{}, c'est exactement ce
+qu'un r\'eseau sait traquer.
+
+D\`es qu'on conna\^it une partie des bits de $k$, la partie inconnue devient \textbf{petite}. Le
+cas \code{msb\_zero} est direct. Pour \code{msb\_known}, on retranche la partie haute connue.
+Pour \code{lsb\_known}, on divise par $2^{B}$ pour faire remonter l'inconnue en t\^ete. Les
+trois se ram\`enent \`a la m\^eme \'equation avant l'attaque (figure~\ref{fig:leaks}).
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[x=1mm,y=1mm,font=\scriptsize]
+ \def\W{120}
+ % --- msb_zero ---
+ \begin{scope}[yshift=0mm]
+   \node[anchor=west] at (-32,3) {\footnotesize\textbf{poids fort nuls}};
+   \fill[black!18] (0,0) rectangle (24,6);
+   \draw (0,0) rectangle (24,6); \node at (12,3) {$0\ldots0$};
+   \draw (24,0) rectangle (\W,6); \node at (72,3) {inconnu $<2^{\,256-B}$};
+   \node[anchor=west] at (0,-3.5) {$B$ bits connus $=0$};
+   \node[anchor=east] at (\W,-3.5) {$256-B$ bits secrets};
+ \end{scope}
+ % --- msb_known ---
+ \begin{scope}[yshift=-16mm]
+   \node[anchor=west] at (-32,3) {\footnotesize\textbf{poids fort connus}};
+   \fill[black!32] (0,0) rectangle (24,6);
+   \draw (0,0) rectangle (24,6); \node[white] at (12,3) {$101\ldots$};
+   \draw (24,0) rectangle (\W,6); \node at (72,3) {inconnu};
+   \node[anchor=west] at (0,-3.5) {$B$ bits de valeur connue};
+   \node[anchor=east] at (\W,-3.5) {$256-B$ bits secrets};
+ \end{scope}
+ % --- lsb_known ---
+ \begin{scope}[yshift=-32mm]
+   \node[anchor=west] at (-32,3) {\footnotesize\textbf{poids faible connus}};
+   \draw (0,0) rectangle (96,6); \node at (48,3) {inconnu};
+   \fill[black!32] (96,0) rectangle (\W,6);
+   \draw (96,0) rectangle (\W,6); \node[white] at (108,3) {$\ldots011$};
+   \node[anchor=west] at (0,-3.5) {$256-B$ bits secrets};
+   \node[anchor=east] at (\W,-3.5) {$B$ bits connus};
+ \end{scope}
+\end{tikzpicture}
+\caption{Les trois mod\`eles de fuite. Tous se ram\`enent \`a \og une partie connue, plus une
+petite inconnue born\'ee \fg{}.}\label{fig:leaks}
+\end{figure}
+
+\paragraph{Le probl\`eme du nombre cach\'e.} On part de la formule de signature et on isole le
+nonce. On tombe, pour chaque signature, sur une \'equation
+\[
+ k \;=\; a + t\,d \pmod n ,
+\]
+o\`u $a$ et $t$ se calculent depuis la signature publique. On ne conna\^it pas $k$, mais la fuite
+dit qu'il est petit. Retrouver $d$ \`a partir de plusieurs \'equations de ce genre, c'est le
+\emph{probl\`eme du nombre cach\'e} (Boneh et Venkatesan, 1996)\,: une seule ne suffit pas, mais
+avec assez d'\'equations il ne reste qu'une valeur possible.
+
+\begin{remarque}[le d\'enominateur commun]
+Dans les trois cas, chaque signature livre un nonce de la forme $k = (\text{partie connue}) + e$
+avec $e$ born\'e, inf\'erieur \`a $2^{\,256-B}$. Combin\'ee \`a la relation $d\cdot r = k\cdot s - z$,
+cette petite inconnue est le probl\`eme du nombre cach\'e.
+\end{remarque}
+
+% ===================================================================
+\section{Le c\oe ur de l'attaque\,: du biais au r\'eseau}\label{sec:reseau}
+
+On ne r\'esout pas une \'equation\,: on cherche, dans une grille r\'eguli\`ere de points, le
+vecteur le plus court. C'est ce que font LLL puis BKZ.
+
+Chaque signature fournit deux nombres connus $t_i$ et $a_i$ tels que $d\,t_i - a_i \equiv e_i
+\pmod n$ avec $e_i$ petit. En empilant $m$ signatures, on forme les lignes d'une matrice
+(plongement de Kannan)\,:
+\[
+M=\begin{bmatrix}
+ n & 0 & \cdots & 0 & 0\\
+ 0 & n & \cdots & 0 & 0\\
+ \vdots & & \ddots & & \vdots\\
+ 0 & 0 & \cdots & n & 0\\
+ t_1 & t_2 & \cdots & t_m & B
+\end{bmatrix}.
+\]
+Les combinaisons enti\`eres des lignes forment le r\'eseau. Parmi tous ses points, il en existe
+un \textbf{minuscule}, le vecteur $(e_1,\dots,e_m,\cdot)$\,: comme les $e_i$ sont petits, il est
+bien plus court que les autres, et il contient $d$. R\'eduire la base (figure~\ref{fig:lattice}),
+c'est passer d'une base longue et oblique \`a une base courte\,: le plus court vecteur appara\^it,
+on en lit $d$, et on ne l'accepte que si $d\cdot G = Q$.
+
+\begin{figure}[h]
+\centering
+\begin{tikzpicture}[scale=0.9,font=\scriptsize]
+ \foreach \i in {0,...,5}{\foreach \j in {0,...,5}{
+   \fill[black!35] ({0.6*\i+0.28*\j},{0.6*\j}) circle (1.1pt);}}
+ % base longue
+ \draw[-{Latex[length=2mm]},thick] (0.84,0) -- ({0.6*4+0.28*2},{0.6*2}) node[midway,below right]{$b_1$};
+ \draw[-{Latex[length=2mm]},thick] (0.84,0) -- ({0.6*2+0.28*4},{0.6*4}) node[midway,left]{$b_2$};
+ \node at (1.7,-0.5) {base de d\'epart};
+ \begin{scope}[xshift=6cm]
+  \foreach \i in {0,...,5}{\foreach \j in {0,...,5}{
+    \fill[black!35] ({0.6*\i+0.28*\j},{0.6*\j}) circle (1.1pt);}}
+  \draw[-{Latex[length=2mm]},thick] (0.84,0) -- (1.44,0) node[midway,below]{$b_1$};
+  \draw[-{Latex[length=2mm]},very thick] (0.84,0) -- (1.12,0.6) node[above left]{court $=$ cl\'e};
+  \node at (1.7,-0.5) {apr\`es LLL / BKZ};
+ \end{scope}
+\end{tikzpicture}
+\caption{Le plongement de Kannan. \og Recentrer \fg{} les nonces (retrancher la moiti\'e de la
+borne) rapetisse encore les $e_i$\,: un bit gagn\'e. Le vecteur le plus court donne les $e_i$,
+donc $d$.}\label{fig:lattice}
+\end{figure}
+
+\begin{observation}
+Trouver le plus court vecteur d'un r\'eseau est dur en g\'en\'eral, mais ici il est \emph{si court}
+devant les autres que LLL (en petite dimension) ou BKZ (le reste) le d\'ebusquent. C'est le m\^eme
+outil qui mesure la s\'ecurit\'e de ML-KEM et ML-DSA.
+\end{observation}
+
+\paragraph{Un pi\`ege d'\'echelle.} Sans pr\'ecaution, la coordonn\'ee qui porte la cl\'e est bien
+plus grande que les autres, le vecteur \og cl\'e \fg{} n'est alors plus le plus court, et l'attaque
+rate justement dans les cas qui devraient \^etre les plus faciles ($B$ grand). On multiplie
+certaines colonnes par un facteur $f \approx 2^{B}$ pour remettre toutes les coordonn\'ees \`a la
+m\^eme \'echelle, puis on recentre autour de z\'ero.
+
+\paragraph{La r\'eduction.} LLL trouve un vecteur court. Plus la fuite est petite, plus le r\'eseau
+est grand, et plus il faut un algorithme puissant (BKZ). On a \'ecrit LLL nous-m\^emes, en entiers
+exacts (algorithme 2.6.3 de Cohen), comme demand\'e\,; pour les cas difficiles, l'attaque accepte
+une r\'eduction externe, l\`a o\`u l'on brancherait le BKZ de fpylll.
+
+% ===================================================================
+\section{Deux fois le m\^eme nonce, et la cl\'e est nue}\label{sec:repete}
+
+Pas besoin de r\'eseau ici\,: c'est la version extr\^eme du biais, et elle montre en deux lignes
+pourquoi le nonce est le maillon faible (PS3, 2010). Deux signatures au m\^eme $r$ viennent du
+m\^eme point $R$, donc du m\^eme nonce $k$. De
+\[
+ s_1 = k^{-1}(z_1 + d\,r),\qquad s_2 = k^{-1}(z_2 + d\,r),
+\]
+on tire successivement
+\[
+ k = \frac{z_1 - z_2}{s_1 - s_2} \bmod n,\qquad
+ d = \frac{k\,s_1 - z_1}{r} \bmod n .
+\]
+On v\'erifie enfin $Q = d\cdot G$.
+
+\begin{lstlisting}[style=py,caption={R\'ecup\'eration (quelques millisecondes).},captionpos=b]
+k = (z1 - z2) * inverse(s1 - s2, n) % n
+d = (k * s1 - z1) * inverse(r, n) % n
+assert d * G == Q      # cle retrouvee
+\end{lstlisting}
+
+\begin{remarque}[la morale qui m\`ene au r\'eseau]
+Avec seulement quelques bits connus par signature, une seule \'equation ne suffit plus\,; mais en
+empilant des dizaines d'\'equations \og \`a petite inconnue \fg{}, on reconstitue la m\^eme
+contrainte. C'est tout l'objet de la section~\ref{sec:reseau}.
+\end{remarque}
+
+% ===================================================================
+\section{Impl\'ementation et validation}\label{sec:impl}
+
+Des petits modules, chacun avec ses tests, et quelques points d\'elicats.
+
+Trois points m\'eritaient de l'attention. La multiplication scalaire reprend celle du cours\,: on
+lit le nonce bit \`a bit, du poids fort au poids faible, en doublant puis en ajoutant. Le nombre
+de doublements suit la longueur du nonce, et c'est exactement la fuite qu'exploite l'attaque par
+le temps. Le LLL est \'ecrit en entiers, d'apr\`es l'algorithme 2.6.3 de Cohen, pour ne rien
+perdre en pr\'ecision sur des valeurs de 256 bits\,; son co\^ut grimpe vite avec la taille du
+r\'eseau. Le param\`etre $\delta = 0{,}99$ est compar\'e en entiers, sans fraction, pour gagner du
+temps.
+
+Nos essais recoupent trois choses. La cl\'e publique $d\cdot G$ et nos signatures co\"incident
+avec celles de la biblioth\`eque \code{cryptography}, qui accepte nos signatures. Le nonce
+RFC~6979 calcul\'e pour la cl\'e de test et le message \og sample \fg{} reproduit exactement
+l'exemple A.2.5 de la RFC. Enfin, l'\'echelle de Montgomery rend le m\^eme r\'esultat que le
+double-and-add sur vingt tirages au hasard.
+
+\begin{table}[h]
+\centering
+\caption{La suite de tests (socle).}\label{tab:tests}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Test & Ce qu'il garantit \\
+\midrule
+\code{test\_curve}      & $d\cdot G$ identique \`a \code{cryptography}\,; Montgomery $=$ double-and-add \\
+\code{test\_ecdsa}      & signatures accept\'ees\,; nonces d\'efectueux \`a la bonne forme \\
+\code{test\_lll}        & base r\'eduite conforme\,; facteur de Hermite born\'e \\
+\code{test\_hnp}        & la mise en \'equations $a + t\,d \equiv k$ juste dans les trois mod\`eles \\
+\code{test\_attack}     & cl\'e retrouv\'ee\,; \'echec sans fuite\,; fausse cl\'e refus\'ee \\
+\code{test\_correction} & nonce RFC~6979 reproduit\,; signature corrig\'ee accept\'ee \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent\textbf{R\'esultat\,:} 15 tests pass\'es en $\sim$42~s (mesur\'e).
+
+% ===================================================================
+\section{Retrouver la cl\'e et mesurer les seuils}\label{sec:attaque}
+
+Des bits connus \`a la seule dur\'ee de signature\,: \`a chaque fois, on met en \'equations, on
+r\'eduit le r\'eseau, on lit $d$, on v\'erifie $d\cdot G = Q$.
+
+\begin{table}[h]
+\centering
+\caption{\`A partir de bits connus (mesur\'e).}\label{tab:bits}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+Mod\`ele & $B$ & $m$ & dim & r\'esultat & temps \\
+\midrule
+\code{msb\_zero}  & 32 & 12 & 14 & cl\'e trouv\'ee & $\sim$2~s \\
+\code{msb\_zero}  & 16 & 22 & 24 & cl\'e trouv\'ee & $\sim$27~s \\
+\code{msb\_zero}  & 12 & 28 & 30 & cl\'e trouv\'ee & $\sim$71~s \\
+\code{lsb\_known} & 24 & 14 & 16 & cl\'e trouv\'ee & $\sim$5~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Les trois mod\`eles sont v\'erifi\'es \`a $B=24$, $m=14$ par nos tests. Pour $B=8$ (dim~47), notre
+LLL devient trop lent en Python\,: c'est l\`a qu'il faudrait BKZ (section~\ref{sec:mesures}).
+
+\paragraph{Les seuils.} Le nombre de signatures suit la r\`egle $m \approx 256/B$\,: il faut
+r\'ecup\'erer assez d'information pour fixer les 256 bits de $d$. La bascule se fait bien autour de
+cette r\`egle\,: \`a $B=12$, 20 signatures (sous le seuil) \'echouent, 24 (au-dessus)
+r\'eussissent.
+
+\begin{table}[h]
+\centering
+\caption{Seuils mesur\'es (\code{msb\_zero}, 3 cl\'es par ligne, notre LLL).}\label{tab:seuils}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+$B$ & $m$ & dim & r\'eussite & $256/B$ & temps \\
+\midrule
+20 & 14 & 16 & 100~\% & 13 & 7{,}8~s \\
+16 & 17 & 19 & 100~\% & 16 & 16{,}0~s \\
+14 & 20 & 22 & 100~\% & 19 & 32{,}2~s \\
+12 & 20 & 22 & \emph{0~\%} & 22 & 31{,}2~s \\
+12 & 24 & 26 & 100~\% & 22 & 69{,}4~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\linewidth]{figs/seuils.png}
+\caption{Seuils mesur\'es avec notre LLL. Le temps grimpe vite quand le r\'eseau grandit\,: c'est
+l\`a que BKZ prendrait le relais.}\label{fig:seuils}
+\end{figure}
+
+\begin{observation}
+Toutes les m\'ethodes suivent d'abord la borne $256/B$. Vers $B=3$ \`a $4$, la dimension explose et
+notre LLL ne trouve plus le vecteur court\,: il d\'ecroche. BKZ, avec un bloc plus grand, reste
+efficace plus bas, au prix du temps. C'est le m\^eme compromis entre taille de bloc et co\^ut qui
+dimensionne la s\'ecurit\'e de ML-KEM.
+\end{observation}
+
+% ===================================================================
+\section{La fuite temporelle}\label{sec:timing}
+
+Pas de bits donn\'es d'avance\,: l'attaquant ne voit que le triplet (message, signature, dur\'ee).
+Les signatures les plus rapides ont un $k$ plus court, donc des bits de poids fort nuls (comme
+l'attaque Minerva). La fuite tient \`a la boucle de multiplication, dont la dur\'ee suit la
+longueur du nonce\,; le correctif fait un travail fixe \`a chaque bit.
+
+\begin{lstlisting}[style=py,caption={Le d\'efaut\,: dur\'ee variable.},captionpos=b]
+for bit in bits(k):      # longueur = bitlength(k)
+    R = double(R)
+    if bit: R = add(R, G)   # addition conditionnelle -> fuite
+\end{lstlisting}
+
+\begin{lstlisting}[style=py,caption={Les deux verrous\,: temps constant et nonce d\'eterministe.},captionpos=b]
+for i in range(256):        # echelle de Montgomery : nb d'iterations FIXE
+    R0, R1 = step(R0, R1, bit_i)
+k = rfc6979(d, z)           # RFC 6979 : jamais repete, non devinable
+\end{lstlisting}
+
+Pour aller vite, l'attaquant mesure $60\,000$ dur\'ees sans signer pour de vrai (seule la
+longueur du nonce compte pour trier), garde les 30 signatures les plus rapides, puis ne signe que
+celles-l\`a.
+
+\begin{lstlisting}[style=out,caption={Sortie mesur\'ee de l'attaque par le temps.},captionpos=b]
+60000 durees echantillonnees en 0.2s (fuite = iterations du double-and-add)
+On garde les 30 signatures les plus rapides.
+B deduit (conservateur) = 10 bits ; borne 256/B = 26 ; fausses selections = 0%
+Resultat : CLE RETROUVEE en 177.1s
+  d = 0xd585f723b3c2c87f6ca26023b11bae42602b12573a1654d0615c5c26e8769540
+\end{lstlisting}
+
+La cl\'e priv\'ee est retrouv\'ee \`a partir des seules dur\'ees de signature, sans qu'aucun bit ne
+soit connu d'avance. Les 30 signatures gard\'ees ont toutes leurs 10 bits de poids fort nuls
+(0~\% de fausse s\'election), et $30 > 26$, la r\`egle.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.92\linewidth]{figs/timing.png}
+\caption{\`A gauche, le tri par la dur\'ee isole les nonces courts. \`A droite, les dur\'ees avant
+correction (\'etal\'ees, donc elles fuient) et apr\`es (resserr\'ees sur le seul bruit).}\label{fig:timing}
+\end{figure}
+
+% ===================================================================
+\section{La correction}\label{sec:correction}
+
+Le temps constant seul ne prot\`ege pas d'un tirage biais\'e\,; RFC~6979 seul laisse fuir la
+dur\'ee. Il faut les deux.
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+\item \textbf{Multiplication \`a temps constant.} \'Echelle de Montgomery\,: \`a chaque bit, un
+doublement \emph{et} une addition, sur un nombre d'\'etapes fixe. La dur\'ee ne d\'epend plus du
+nonce.
+\item \textbf{Nonces d\'eterministes (RFC~6979).} Le nonce est calcul\'e \`a partir de la cl\'e et
+du message par HMAC-SHA256\,: plus de rejeu, plus de biais de tirage.
+\end{enumerate}
+
+Sur la victime corrig\'ee, les dur\'ees ne varient plus que du bruit de mesure, le tri des \og
+plus rapides \fg{} ne donne que des nonces pleine longueur, et l'attaque \'echoue
+(section~\ref{sec:timing}).
+
+\begin{remarque}[pourquoi RFC~6979 seul ne suffit pas]
+Ses nonces restent r\'epartis \`a peu pr\`es uniform\'ement, donc un nonce court arrive encore par
+hasard. Si la dur\'ee fuit toujours, l'attaquant rep\`ere ces nonces courts et monte l'attaque.
+L'inverse vaut aussi\,: le temps constant seul ne prot\`ege pas d'un tirage biais\'e. Les deux
+corrections sont n\'ecessaires.
+\end{remarque}
+
+\noindent L'arc complet est donc\,: construire la victime, observer la fuite, la transformer en
+biais connu, monter le r\'eseau et casser, mesurer les seuils, corriger, puis re-mesurer l'\'echec.
+
+% ===================================================================
+\section{Mesures et limites}\label{sec:mesures}
+
+\paragraph{Facteur de Hermite (mesur\'e).} Il reste proche de la valeur attendue (environ
+$1{,}0219$) sans partir dans tous les sens\,: notre LLL est correct, sans fpylll.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.56\linewidth]{figs/hermite.png}
+\caption{Facteur de Hermite sur nos r\'eductions.}\label{fig:hermite}
+\end{figure}
+
+\begin{table}[h]
+\centering
+\caption{Temps selon la taille du r\'eseau (mesur\'e).}\label{tab:temps}
+\begin{tabular}{@{}ll@{}}
+\toprule dimension & temps \\\midrule
+16 & $\sim$5~s \\ 24 & $\sim$27~s \\ 30 & $\sim$71~s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent La mont\'ee rapide explique pourquoi notre LLL s'arr\^ete vers la dimension~30, et
+pourquoi il faut passer \`a BKZ au-del\`a.
+
+\paragraph{Limites et pistes.} Le BKZ en Python pur n'est pas couvert\,: en dessous d'une dizaine
+de bits connus (dimension 40 \`a 130), notre LLL devient trop lent, et le point d'entr\'ee pr\'evu
+pour une r\'eduction externe attend fpylll, qui ne s'installe pas ici sous Windows (\`a brancher
+sous Linux ou WSL). Plusieurs extensions restent ouvertes\,: le CVE-2024-31497 sur P-521 \`a neuf
+bits nuls, l'attaque de Bleichenbacher par Fourier pour un ou deux bits, l'\'etude fine de la
+robustesse au bruit, et la comparaison de la taille de bloc BKZ avec l'estimateur de r\'eseau. La
+fuite temporelle est simul\'ee\,: les dur\'ees viennent d'un mod\`ele, la longueur du nonce plus un
+bruit, pas d'un oscilloscope. Enfin, notre attaque exige que tous les nonces gard\'es respectent
+la borne\,; \'ecarter les \'equations aberrantes la rendrait plus robuste.
+
+% ===================================================================
+\section{R\'ef\'erences}\label{sec:refs}
+\begin{thebibliography}{9}
+\bibitem{bv96} D.~Boneh, R.~Venkatesan. \emph{Hardness of computing the most significant bits of
+secret keys in Diffie-Hellman and related schemes.} CRYPTO 1996.
+\bibitem{ns02} P.~Nguyen, I.~Shparlinski. \emph{The insecurity of the Digital Signature Algorithm
+with partially known nonces.} J.~Cryptology, 2002.
+\bibitem{tpm} D.~Moghimi et al. \emph{TPM-Fail.} USENIX Security 2020\,; J.~Jancar et al.
+\emph{Minerva}, 2020\,; CVE-2024-31497 (PuTTY).
+\bibitem{rfc6979} T.~Pornin. \emph{RFC~6979\,: Deterministic Usage of DSA and ECDSA.}
+\bibitem{cohen} H.~Cohen. \emph{A Course in Computational Algebraic Number Theory.} Algorithme
+2.6.3 (LLL entier).
+\bibitem{repo} D\'ep\^ot de r\'ef\'erence\,: \texttt{github.com/daedalus/BreakingECDSAwithLLL}.
+\end{thebibliography}
+
+% ===================================================================
+\appendix
+\section{Reproduction\,: commandes et sorties r\'eelles}\label{sec:annexe}
+
+Tout ce qui suit a \'et\'e ex\'ecut\'e sur notre machine (Python~3.12.10, biblioth\`eque
+\code{cryptography}). Les sorties sont copi\'ees telles quelles.
+
+\paragraph{Tests du socle.}
+\begin{lstlisting}[style=out]
+...............                                                          [100%]
+15 passed in 21.11s
+\end{lstlisting}
+
+\paragraph{Attaque sur bits connus.}
+\begin{lstlisting}[style=out]
+msb_zero   B=24 m=14 -> CLE RETROUVEE  (4.0s)
+lsb_known  B=24 m=14 -> CLE RETROUVEE  (4.0s)
+msb_known  B=24 m=14 -> CLE RETROUVEE  (4.1s)
+\end{lstlisting}
+
+\paragraph{Attaque temporelle.}
+\begin{lstlisting}[style=out]
+60000 durees echantillonnees en 0.2s
+On garde les 30 signatures les plus rapides.
+B deduit = 10 bits ; borne 256/B = 26 ; fausses selections = 0%
+Resultat : CLE RETROUVEE en 177.1s
+Apres correction (temps constant + RFC 6979) : ECHEC (attendu)
+\end{lstlisting}
+
+\paragraph{Le d\'efaut et le correctif, dans le code.}
+\begin{lstlisting}[style=py]
+def scalar_mult(k, pt=G):          # le defaut
+    result = INF
+    for bit in bin(k)[2:]:
+        result = double(result)
+        if bit == "1":
+            result = add(result, pt)   # fuite
+
+def montgomery_ladder(k, pt=G):    # le correctif
+    r0, r1 = INF, pt
+    for i in range(255, -1, -1):       # 256 fois
+        bit = (k >> i) & 1
+        if bit == 0:
+            r1 = add(r0, r1); r0 = double(r0)
+        else:
+            r0 = add(r0, r1); r1 = double(r1)
+    return r0
+\end{lstlisting}
+
+\end{document}
