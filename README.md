@@ -1,62 +1,46 @@
-# NonceBreaker — casser ECDSA par réduction de réseau
+# NonceBreaker
 
-Projet 6 du cours de cryptographie avancée (Master CDSI, INSA Hauts-de-France / UPHF).
-On construit un service de signature ECDSA P-256 aux nonces défectueux, un attaquant
-qui retrouve la clé privée par le problème du nombre caché (HNP) et réduction de
-réseau, puis la version corrigée.
+Casser ECDSA P-256 par réduction de réseau quand les nonces fuient, puis corriger.
+Projet 6, Cryptographie avancée (Master CDSI). Le rapport est dans [`rapport/rapport.pdf`](rapport/rapport.pdf).
 
 ## Installation
 
-```bash
-python -m pip install cryptography numpy pytest matplotlib
+Python 3.12. Sous Windows, placer l'environnement virtuel dans un chemin court
+(numba charge des DLL et échoue au-delà de 260 caractères).
+
+```
+python -m venv venv
+venv\Scripts\pip install -r requirements.txt
 ```
 
-Python 3.12. `fpylll` n'est pas requis : le LLL est écrit à la main. Pour le
-régime BKZ (petit B, dimension élevée), on peut brancher fpylll sur un système
-où il s'installe (Linux) via l'argument `reducer` de `attack()`.
+Toutes les commandes se lancent depuis la racine du dépôt (`PYTHONPATH` = racine).
+
+## Commandes
+
+| Commande | Rôle |
+|---|---|
+| `python -m pytest tests` | 25 tests (interopérabilité, LLL, HNP, correction) |
+| `python -m demo.socle --B 8 --m 40 --algo lll` | attaque pas à pas sur des nonces biaisés |
+| `python -m demo.socle --B 8 --m 38 --algo maison` | même attaque avec notre LLL |
+| `python -m bench.make_lot --n 20000 --mult leaky --out lots/lot.jsonl` | lot de signatures chronométrées |
+| `python -m attack lots/lot_fuite.jsonl` | attaque temporelle sur un lot (celui de l'enseignant à la soutenance) |
+| `.\bench\run_all.ps1` | toutes les mesures du rapport |
+| `python -m bench.export_tex` | données des graphiques du rapport (`rapport/data/`) |
+
+Le rapport se compile depuis `rapport/` avec `pdflatex rapport.tex` (deux passes).
 
 ## Organisation
 
 ```
-noncebreaker/
-  curve.py          courbe P-256 + multiplication scalaire double-and-add du cours
-  ecdsa_victim.py   signataire ECDSA aux nonces défectueux (3 modèles de fuite)
-  lll.py            LLL maison, entier exact (Cohen 2.6.3) + validation
-  hnp.py            réduction HNP + réseau (plongement de Kannan)
-  attack.py         attaque complète : signatures -> clé privée
-  timing.py         fuite temporelle (type Minerva) + sélection des nonces courts
-  correction.py     échelle de Montgomery (temps constant) + nonces RFC 6979
-experiments/
-  thresholds.py     seuils : signatures et taux de réussite selon B
-  timing_demo.py    démonstration de l'attaque temporelle et de son échec corrigé
-  figures.py        figures du rapport
-  run_all.py        enchaîne les expériences longues
-tests/              tests pytest (socle, point 5)
-rapport/            RAPPORT.pdf, journaux, figures
+victim/    ec.py (P-256, multiplications scalaires), ecdsa.py (signature, nonces, RFC 6979)
+lattice/   lll.py (notre LLL exact), bkz.py (LLL FLINT, BKZ)
+attack/    hnp.py (réseau, extraction de la clé), timing.py (attaque temporelle), __main__.py
+ext/       extension PuTTY P-521
+bench/     mesures, lots, export des données
+demo/      démonstration pas à pas
+tests/     pytest
+lots/      lots chronométrés (la vérité terrain .truth.json n'est jamais lue par l'attaque)
+results/   mesures brutes
+captures/  captures d'écran de la démonstration
+rapport/   rapport LaTeX et PDF
 ```
-
-## Utilisation
-
-```bash
-# Tests du socle
-python -m pytest
-
-# Attaque en une ligne
-python -c "from noncebreaker.ecdsa_victim import ECDSAVictim; \
-from noncebreaker.attack import attack; \
-v=ECDSAVictim(); s=v.sign_many(14,'msb_zero',24); \
-print('cle retrouvee :', attack(s,v.Q,'msb_zero',24)==v.d)"
-
-# Expériences + figures (long : réduction de réseau en Python pur)
-python -u experiments/run_all.py
-```
-
-## Résultats en bref
-
-- Arithmétique de courbe et ECDSA validés contre la bibliothèque `cryptography`.
-- LLL maison validé : base réduite conforme, facteur de Hermite ~1,02 (cf. fpylll).
-- Clé P-256 retrouvée dans les trois modèles de fuite ; échec sans biais.
-- Fuite temporelle : la clé tombe à partir des signatures les plus rapides ;
-  après échelle de Montgomery + RFC 6979, l'attaque échoue.
-
-Détails, mesures et figures : [rapport/RAPPORT.pdf](rapport/RAPPORT.pdf).

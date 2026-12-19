@@ -1,0 +1,6 @@
+cryptography>=46
+numpy>=2.0
+matplotlib>=3.9
+pytest>=8
+python-flint>=0.9
+numba>=0.60

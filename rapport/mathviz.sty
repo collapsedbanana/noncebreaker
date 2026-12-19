@@ -1,0 +1,152 @@
+% =====================================================================
+%  mathviz.sty — identité éditoriale SOBRE, noir & blanc (maths/crypto)
+%  Palatino + Helvetica, numéros de section en marge, encadrés à filet
+%  latéral, figures en « planches ». pdfLaTeX + TeX Live.
+%  Les variables se distinguent par le symbole et l'italique maths,
+%  les figures par le trait et les motifs — jamais par la couleur.
+% =====================================================================
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{mathviz}[2026/12/18 Identite editoriale N&B maths/crypto]
+
+% ---- Base & typographie --------------------------------------------
+\RequirePackage[utf8]{inputenc}
+\RequirePackage[T1]{fontenc}
+\RequirePackage{stix2}                    % STIX Two : texte et maths (charte « tutoriel »)
+\renewcommand{\sfdefault}{\rmdefault}     % pas de sans : libellés en petites capitales serif
+\RequirePackage[scale=0.86]{noto-mono}     % code et étiquettes
+\IfFileExists{french.ldf}{\RequirePackage[french]{babel}\def\mviz@french{1}}%
+  {\RequirePackage[english]{babel}\def\mviz@french{0}}
+\RequirePackage{microtype}
+\RequirePackage{amsmath,amssymb}
+\RequirePackage[a4paper,left=3.4cm,right=2.6cm,top=2.7cm,bottom=2.7cm,headheight=14pt]{geometry}
+\RequirePackage[table,dvipsnames]{xcolor}
+\RequirePackage{tikz}
+\RequirePackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,calc,decorations.pathreplacing,patterns}
+\RequirePackage{listings}
+\RequirePackage[most]{tcolorbox}
+\RequirePackage{booktabs}
+\RequirePackage{caption}
+\RequirePackage{enumitem}
+\RequirePackage{titlesec}
+\RequirePackage{fancyhdr}
+\RequirePackage[hidelinks]{hyperref}
+\RequirePackage[nameinlink]{cleveref}
+
+% ---- Palette : niveaux de gris seulement ---------------------------
+\definecolor{ink}{HTML}{151518}
+\colorlet{accent}{ink}
+\definecolor{muted}{HTML}{5D5D5E}
+% Une couleur = une variable, partout (texte, formules, figures)
+\definecolor{vSecret}{HTML}{C62828}\definecolor{vPublic}{HTML}{1A7F7A}\definecolor{vNonce}{HTML}{C2187E}
+\definecolor{vHash}{HTML}{6A35B5}\colorlet{vConst}{ink}
+\definecolor{fPoint}{HTML}{D32F2F}\definecolor{fGrid}{HTML}{E4E6E0}\definecolor{fBack}{HTML}{F3F3F4}
+\definecolor{latDot}{HTML}{9A9A9E}\colorlet{latBasis}{ink}\colorlet{latShort}{vSecret}
+\definecolor{fResult}{HTML}{F97F0F}\definecolor{verdict}{HTML}{2E8B3A}
+\definecolor{codebg}{HTML}{FAFAF8}\colorlet{codefg}{ink}
+\definecolor{codecom}{HTML}{5D5D5E}\colorlet{codekw}{ink}
+\definecolor{boxbg}{HTML}{F7F7F5}\definecolor{boxrule}{HTML}{D3D3D7}\definecolor{boxink}{HTML}{5D5D5E}
+\definecolor{bNote}{HTML}{FEF9C3}\definecolor{bAstuce}{HTML}{E6F6E9}\definecolor{bAvert}{HTML}{FCE8E8}
+
+% ---- Variables : lettres nues (distinction par le symbole) ----------
+\newcommand{\secret}{{\color{vSecret}d}}\newcommand{\nonce}{{\color{vNonce}k}}
+\newcommand{\hash}{{\color{vHash}z}}\newcommand{\pubkey}{{\color{vPublic}Q}}
+\newcommand{\cvar}[2]{#2}
+\newcommand{\pill}[1]{\ensuremath{#1}}    % variable dans le texte = italique maths
+\newcommand{\afaire}[1]{\textcolor{muted}{\textsf{\footnotesize[à compléter\,: #1]}}}
+
+% ---- Légendes « planche », titres, en-têtes ------------------------
+\ifnum\mviz@french=1
+  \addto\captionsfrench{\renewcommand{\tablename}{Tableau}\renewcommand{\refname}{Références}}
+\else
+  \addto\captionsenglish{%
+    \renewcommand{\figurename}{Figure}\renewcommand{\tablename}{Tableau}%
+    \renewcommand{\refname}{Références}\renewcommand{\contentsname}{Table des matières}%
+    \renewcommand{\abstractname}{Résumé}}
+\fi
+% Un filet fin sépare la figure de sa légende (traitement « planche »).
+\DeclareCaptionFormat{plate}{{\color{boxrule}\rule{\linewidth}{0.4pt}}\par\vskip3pt#1#2#3}
+\captionsetup{format=plate,labelfont={sf,bf,footnotesize,color=ink},
+  textfont={small},labelsep=quad,justification=raggedright,singlelinecheck=false}
+\crefname{table}{tableau}{tableaux}\Crefname{table}{Tableau}{Tableaux}
+
+% Numéro de section débordant dans la marge gauche (signature du gabarit)
+\titleformat{\section}{\Large\bfseries\color{ink}}%
+  {\llap{{\sffamily\mdseries\large\color{muted}\thesection}\hspace{0.9em}}}{0em}{}%
+  [{\vskip2pt\color{ink}\titlerule[0.8pt]}]
+\titleformat{\subsection}{\normalsize\bfseries\color{ink}}%
+  {\llap{{\sffamily\mdseries\color{muted}\thesubsection}\hspace{0.9em}}}{0em}{}
+\titlespacing*{\section}{0pt}{2.6ex plus 1ex}{1.1ex}
+
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{boxrule}\leaders\hrule height\headrulewidth\hfill}}
+\fancyhead[L]{\footnotesize\scshape\color{muted}\mviztitrecourt}
+\fancyhead[R]{\footnotesize\color{muted}\nouppercase{\rightmark}}
+\fancyfoot[C]{\footnotesize\color{muted}\thepage}
+
+% ---- Code : clair, filet fin (commentaire = formule) ---------------
+\lstdefinestyle{crypto}{%
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\small\color{codefg},
+  keywordstyle=\bfseries\color{codekw},
+  commentstyle=\itshape\color{codecom},
+  stringstyle=\color{codefg},
+  numbers=none, frame=tb, framerule=0.8pt, rulecolor=\color{ink},
+  breaklines=true, columns=fullflexible, keepspaces=true,
+  showstringspaces=false, xleftmargin=10pt, xrightmargin=6pt, framexleftmargin=10pt,
+  aboveskip=10pt, belowskip=6pt, escapeinside={(*}{*)},
+}
+\lstset{style=crypto}
+
+% ---- Encadrés : filet latéral + libellé en petites capitales -------
+\tcbset{mvizside/.style={enhanced,colback=white,boxrule=0pt,frame hidden,sharp corners,
+  left=12pt,right=4pt,top=3pt,bottom=3pt,breakable}}
+\newtcolorbox{note}{mvizside,colback=bNote,
+  before upper={\textsc{\sffamily\bfseries\footnotesize Note.}\hspace{0.6em}}}
+\newtcolorbox{astuce}{mvizside,colback=bAstuce,
+  before upper={\textsc{\sffamily\bfseries\footnotesize Remarque.}\hspace{0.6em}}}
+\newtcolorbox{avertissement}{mvizside,colback=bAvert,
+  before upper={\textsc{\sffamily\bfseries\footnotesize Avertissement.}\hspace{0.6em}}}
+\newtcolorbox{consigne}{mvizside,colback=boxbg,borderline west={1.1pt}{0pt}{boxrule},
+  fontupper=\itshape\small\color{muted},
+  before upper={\textsc{\sffamily\bfseries\footnotesize\color{boxink}À rédiger.}\hspace{0.6em}}}
+
+% ---- Page de titre --------------------------------------------------
+\def\mvizetab#1{\def\@mvizetab{#1}}      \mvizetab{Établissement}
+\def\mvizcours#1{\def\@mvizcours{#1}}    \mvizcours{Cours}
+\def\mvizprojet#1{\def\@mvizprojet{#1}}  \mvizprojet{Titre du projet}
+\def\mvizsous#1{\def\@mvizsous{#1}}      \mvizsous{Sous-titre}
+\def\mvizgroupe#1{\def\@mvizgroupe{#1}}  \mvizgroupe{Groupe}
+\def\mvizencadrant#1{\def\@mvizencadrant{#1}} \mvizencadrant{}
+\def\mvizdate#1{\def\@mvizdate{#1}}      \mvizdate{\today}
+\def\mviztitrecourt{\@mvizprojet}
+
+\newcommand{\fairetitre}{%
+\begin{titlepage}\centering\sffamily
+  \vspace*{1.4cm}
+  {\footnotesize\scshape\color{muted}\@mvizetab\par}
+  \vspace{1.6cm}
+  {\color{boxrule}\rule{\linewidth}{0.4pt}\par}\vspace{0.7cm}
+  {\rmfamily\footnotesize\scshape\color{muted}\@mvizcours\par}\vspace{0.5cm}
+  {\rmfamily\huge\bfseries\color{ink}\@mvizprojet\par}\vspace{0.45cm}
+  {\rmfamily\large\itshape\color{accent}\@mvizsous\par}
+  \vspace{0.7cm}{\color{boxrule}\rule{\linewidth}{0.4pt}\par}
+  \vspace{2.2cm}
+  % Planche de titre : courbe elliptique au trait
+  \begin{tikzpicture}[scale=0.85]
+    \draw[fGrid,very thin,step=0.4] (-1.1,-1.35) grid (2.1,1.35);
+    \draw[thick,ink,domain=-1:0,samples=50,variable=\x] plot (\x,{sqrt(\x*\x*\x-\x)});
+    \draw[thick,ink,domain=-1:0,samples=50,variable=\x] plot (\x,{-sqrt(\x*\x*\x-\x)});
+    \draw[thick,ink,domain=1:1.75,samples=50,variable=\x] plot (\x,{sqrt(\x*\x*\x-\x)});
+    \draw[thick,ink,domain=1:1.75,samples=50,variable=\x] plot (\x,{-sqrt(\x*\x*\x-\x)});
+    \draw[ink] (-0.5,0.61) circle (2pt); \fill[ink] (1.6,-1.53) circle (2pt);
+  \end{tikzpicture}
+  \vfill
+  {\rmfamily\large\color{ink}\@mvizgroupe\par}
+  \ifx\@mvizencadrant\empty\else\vspace{0.4cm}{\rmfamily\small\color{muted}Encadrant : \@mvizencadrant\par}\fi
+  \vspace{0.8cm}{\rmfamily\small\color{muted}\@mvizdate\par}
+\end{titlepage}}
+
+\endinput

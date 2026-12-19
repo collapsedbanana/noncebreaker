@@ -1,2 +1,1 @@
-import os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# permet a pytest d'importer victim/, lattice/, attack/ depuis la racine du depot

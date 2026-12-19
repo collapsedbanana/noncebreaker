@@ -1,0 +1,297 @@
+% =====================================================================
+%  NonceBreaker : rapport du projet 6 (Cryptographie avancée)
+%  Gabarit : mathviz.sty (rapport-template-crypto)
+%  Compilation : latexmk -pdf rapport.tex   (pdfLaTeX + bibtex)
+%  Les figures sont tracées par pgfplots à partir de data/ (python -m bench.export_tex)
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\usepackage{mathviz}
+\usepgfplotslibrary{groupplots}
+\usepackage{needspace}
+\usepackage{float}
+\usetikzlibrary{shapes.geometric,fit}
+\newcommand{\crefpairconjunction}{ et }\newcommand{\crefmiddleconjunction}{, }
+\newcommand{\creflastconjunction}{ et }\newcommand{\crefpairgroupconjunction}{ et }
+\newcommand{\creflastgroupconjunction}{ et }\newcommand{\crefrangeconjunction}{ à }
+\graphicspath{{../}}
+
+% ---- Métadonnées ----------------------------------------------------
+\mvizetab{Master CDSI — INSA Hauts-de-France / UPHF}
+\mvizcours{Cryptographie avancée — Projet 6}
+\mvizprojet{NonceBreaker}
+\mvizsous{Casser ECDSA par réduction de réseau}
+\mvizgroupe{\afaire{noms des membres}}
+\mvizencadrant{Moad Dehbi}
+\mvizdate{\today}
+
+% ---- Page de titre propre au projet (mathviz.sty reste intact) ------
+% Bloc de titre aligné à gauche, avec la courbe E(F_101) (bench/courbe.py)
+% et le réseau Lambda dont il est le quotient.
+\makeatletter
+\renewcommand{\fairetitre}{%
+\begin{titlepage}\raggedright\sffamily
+  \vspace*{0.2cm}
+  {\footnotesize\scshape\color{muted}\@mvizetab\par}
+  \vspace{0.9cm}
+  {\color{boxrule}\rule{\linewidth}{0.4pt}\par}\vspace{0.55cm}
+  {\rmfamily\footnotesize\scshape\color{muted}\@mvizcours\par}\vspace{0.3cm}
+  {\rmfamily\fontsize{34}{38}\selectfont\bfseries\color{ink}\@mvizprojet\par}\vspace{0.25cm}
+  {\rmfamily\Large\itshape\color{accent}\@mvizsous\par}
+  \vspace{0.5cm}{\color{boxrule}\rule{0.45\linewidth}{0.4pt}\par}
+  \vspace{0.3cm}
+  % Planche : les points de E(F_101), même forme que P-256, et le chemin P, 2P, ..., 8P
+  \vspace{0.6cm}\hspace*{2.6cm}%
+  \begin{tikzpicture}[>={Stealth[round]},
+    cFrame/.style={draw=boxrule,thin},
+    cPt/.style={fill=black!38},
+    cPath/.style={draw=ink,line width=0.7pt,->,shorten >=2.6pt,shorten <=2.6pt},
+    cMul/.style={fill=fPoint},
+    cLab/.style={font=\scriptsize,text=ink,fill=white,fill opacity=0.85,text opacity=1,inner sep=1pt,anchor=south west,xshift=1.5pt,yshift=1pt},
+    cAxe/.style={font=\footnotesize,text=muted}]
+    \fill[fBack] (0,0) rectangle (9.5,9.5);\draw[fGrid,very thin,step=0.475] (0,0) grid (9.5,9.5);
+    \input{data/courbe.tex}
+    \node[anchor=north west,font=\rmfamily\small,text=muted,align=left,text width=9.5cm] at (0,-0.9)
+      {Les 108 points de la courbe $y^2=x^3-3x+6$ sur $\mathbb F_{101}$ : la même forme que P-256 ($a=-3$), sur un corps de 101 éléments au lieu de $2^{256}$ environ. Comme pour P-256, le nombre de points (109, avec le point à l'infini) est premier. Les flèches relient $P,2P,\dots,8P$ : la multiplication scalaire $\nonce P$, que chaque signature calcule avec son nonce, saute d'un point à l'autre sans ordre visible.};  \end{tikzpicture}
+  \vfill
+  {\rmfamily\large\color{ink}\@mvizgroupe\par}
+  \ifx\@mvizencadrant\empty\else\vspace{0.3cm}{\rmfamily\small\color{muted}Encadrant : \@mvizencadrant\par}\fi
+  \vspace{0.2cm}{\rmfamily\small\color{muted}\@mvizdate\par}
+\end{titlepage}}
+\makeatother
+
+% ---- Raccourcis -----------------------------------------------------
+\newcommand{\us}{\,\textmu s}
+\newcommand{\fichier}[1]{\texttt{#1}}
+\newcommand{\nb}[1]{\ensuremath{#1}}
+\newcommand{\tempsmaison}{133,6\,s}
+
+% Capture d'écran (cadre fin) ; tant que la capture manque, un cadre vide la remplace.
+\newcommand{\capture}[3][\linewidth]{%
+\begin{figure}[!htb]\centering
+\IfFileExists{../captures/#2}%
+  {\fbox{\includegraphics[width=#1]{captures/#2}}}%
+  {\fbox{\parbox[c][2.5cm][c]{0.9\linewidth}{\centering\afaire{capture \detokenize{#2}}}}}
+\caption{#3}\label{cap-#2}
+\end{figure}}
+
+% Styles des courbes : distinction par le trait et la marque, jamais la couleur
+\pgfplotsset{
+  mviz/.style={grid=both,grid style={fGrid},minor grid style={fGrid!50},tick align=outside,
+    every axis plot/.append style={ink,thick,mark size=1.9pt,mark options={fill=fPoint,draw=ink}},axis background/.style={fill=fBack},
+    font=\small,legend cell align=left,
+    legend style={draw=none,fill=white,fill opacity=0.9,text opacity=1,font=\footnotesize},
+    /pgf/number format/use comma},
+  sLLL/.style={densely dotted,mark=o,mark options={solid}},
+  sB20/.style={dashdotted,mark=triangle,mark options={solid}},
+  sB30/.style={solid,mark=*},
+  sBorne/.style={densely dashed,thin,mark=none},
+  sGH/.style={loosely dashed,mark=square,mark options={solid}},
+}
+
+\titlespacing*{\section}{0pt}{5ex plus 1ex}{2.2ex}
+\begin{document}
+\fairetitre
+
+\section{Le projet en deux minutes}
+ECDSA sert à signer des messages. À chaque signature, on tire un nombre secret au hasard : le \emph{nonce}. Ce tirage doit être parfait. S'il est un peu faussé, par exemple si le nonce commence toujours par quelques zéros, un attaquant peut retrouver la clé privée. Il lui suffit de récupérer assez de signatures. Dans ce projet, nous avons :
+\begin{itemize}[leftmargin=1.6em,itemsep=1pt,label=\textbullet]
+  \item construit un service de signature dont les nonces sont volontairement défectueux,
+  \item écrit l'attaque qui retrouve la clé,
+  \item corrigé le service, puis vérifié que l'attaque ne marche plus.
+\end{itemize}
+
+\paragraph{Ce qu'on a obtenu.} Quand chaque nonce commence par 8 zéros, 36 signatures suffisent. La clé tombe en moins d'une seconde. Avec 4 zéros seulement, il en faut 100, et un algorithme plus puissant. Même sans défaut visible, le simple fait de chronométrer les signatures suffit : on retrouve la clé en 17,5\,secondes à partir de 20\,000 signatures. Après correction, plus rien ne marche.
+
+Nous n'avons pas reçu le lot de signatures de l'enseignant, donc la démonstration utilise nos propres lots. Les mots techniques sont expliqués dans le glossaire, à la fin.
+
+\section{Comment une petite faiblesse livre la clé}
+\paragraph{Une équation par signature.} Chaque signature donne une petite équation. On y trouve le nonce $\nonce$, qui change à chaque fois, et la clé $\secret$, qui reste la même. Tous deux sont secrets. Les nombres $t$ et $u$, eux, se calculent à partir de la signature, donc tout le monde les connaît :
+\begin{equation}
+  \nonce \;=\; t\cdot\secret + u \pmod n .
+\end{equation}
+Si le nonce est vraiment aléatoire, cette équation ne sert à rien : il y a deux inconnues pour une seule équation. Mais si on sait que $\nonce$ est \emph{petit}, c'est différent. Chaque signature donne alors un petit indice sur $\secret$. Un indice seul ne suffit pas. Mais en en accumulant assez, on finit par en savoir plus que les 256 bits de la clé. À ce moment-là, la clé peut se calculer.
+
+\paragraph{Comment on la calcule.} On place toutes ces équations dans un \emph{réseau}. C'est une grille de points, comme du papier quadrillé, mais avec des dizaines de dimensions. On construit la grille pour que la clé corresponde à un point très proche du centre. Il reste à trouver ce point. C'est le travail des algorithmes de \emph{réduction de réseau} : LLL, rapide, et BKZ, plus puissant mais plus lent. Une fois le point trouvé, on lit la clé. On vérifie enfin qu'elle donne bien la bonne clé publique.
+
+\paragraph{Combien de signatures ?} Notons $B$ le nombre de zéros au début de chaque nonce. Chaque signature apporte environ $B$ bits d'information, et la clé en fait 256. Il faut donc à peu près $256/B$ signatures : 32 pour 8 zéros, 64 pour 4 zéros. En pratique, il en faut un peu plus. Et plus $B$ est petit, plus l'algorithme doit être puissant.
+
+\needspace{14\baselineskip}
+\section{Ce qu'on a construit}
+\begin{figure}[H]\centering
+\begin{tikzpicture}[>={Stealth[round]},
+  box/.style={draw=ink,thin,font=\footnotesize,align=center,text width=2.9cm,inner sep=4pt,fill=white},
+  grp/.style={draw=boxrule,dashed,inner sep=7pt},
+  lab/.style={font=\footnotesize\scshape,text=muted},
+  arr/.style={->,thin,ink},
+  el/.style={font=\scriptsize,text=ink,fill=white,inner sep=1.5pt}]
+  \node[box] (ec)    at (0,0)     {calcul sur la courbe};
+  \node[box] (ecdsa) at (0,-1.5)  {signature, nonces};
+  \node[box] (tim)   at (5.2,0)   {tri par durée};
+  \node[box] (hnp)   at (5.2,-1.5){construction du réseau, lecture de la clé};
+  \node[box] (lll)   at (10.2,0)   {LLL écrit par nous};
+  \node[box] (bkz)   at (10.2,-1.5){LLL de FLINT, BKZ};
+  \node[grp,fit=(ec)(ecdsa)] (gv) {}; \node[lab,anchor=south west] at (gv.north west) {la victime};
+  \node[grp,fit=(tim)(hnp)]  (ga) {}; \node[lab,anchor=south west] at (ga.north west) {l'attaque};
+  \node[grp,fit=(lll)(bkz)]  (gl) {}; \node[lab,anchor=south west] at (gl.north west) {la réduction};
+  \draw[arr] (ec)--(ecdsa);
+  \draw[arr] (ecdsa.east)--++(0.3,0)|-(tim.west);
+  \draw[arr] (ecdsa)--(hnp) node[pos=0.62,el,below]{signatures};
+  \draw[arr] (tim)--(hnp);
+  \draw[arr] (hnp.east)--++(0.45,0)|-(lll.west);
+  \draw[arr] (hnp)--(bkz);
+\end{tikzpicture}
+\caption{Les trois parties du programme (Python). L'attaque ne reçoit jamais la clé ni les nonces : seulement ce qu'un vrai attaquant verrait.}
+\label{fig-archi}
+\end{figure}
+
+Le programme a trois parties. La victime signe des messages avec la courbe P-256. L'attaque récupère les signatures et construit le réseau. La réduction cherche le point caché.
+
+Nous avons écrit notre propre LLL. Il donne le bon résultat, mais il est lent. Pour les gros calculs, nous utilisons donc celui de la bibliothèque FLINT, ainsi que notre propre BKZ. Pour vérifier notre travail, nous avons fait valider nos signatures par une bibliothèque de référence (\fichier{cryptography}). Nos 25 tests automatiques passent.
+
+\needspace{14\baselineskip}
+\section{On passe à l'attaque}
+\paragraph{Nonces défectueux.} On commence par le cas simple. La victime signe 40 messages, et chaque nonce commence par 8 zéros. L'attaque retrouve la clé en 0,2\,seconde (\cref{cap-01_socle_lll.png}). Notre propre LLL y arrive aussi, avec 38 signatures, mais il lui faut un peu plus de deux minutes.
+
+\capture[0.62\linewidth]{01_socle_lll.png}{Retrouver la clé à partir de 40 signatures défectueuses : \fichier{python -m demo.socle}.}
+
+\paragraph{Attaque par le temps de calcul.} Cette fois, les nonces sont bien tirés au hasard. Mais la signature va un peu plus vite quand le nonce est court : environ 5,5 millionièmes de seconde de gagnés par zéro, sur 1,4 milliseconde au total. C'est minuscule, mais ça se mesure.
+
+L'attaquant récupère donc 20\,000 signatures avec leur durée. Il les trie de la plus rapide à la plus lente. Les plus rapides ont sûrement des nonces courts : il les garde et lance l'attaque précédente. La clé tombe en 17,5\,secondes, avec 56 signatures prises parmi les 72 plus rapides (\cref{cap-05_attaque_temporelle.png}). Le lot de l'enseignant se traite avec la même commande : \fichier{python -m attack lot\_enseignant.jsonl}.
+
+\capture[0.62\linewidth]{05_attaque_temporelle.png}{Attaque par le temps de calcul sur 20\,000 signatures : \fichier{python -m attack lots/lot\_fuite.jsonl}.}
+
+\needspace{14\baselineskip}
+\section{Boucher la fuite}
+Nous avons fait deux changements :
+\begin{itemize}[leftmargin=1.4em,itemsep=1pt,label=\textbullet]
+  \item Le calcul fait toujours le même nombre d'étapes, quel que soit le nonce. C'est l'\emph{échelle de Montgomery}. Le temps ne révèle plus rien (\cref{fig-medianes}).
+  \item Les nonces suivent la norme RFC~6979. Ils ne dépendent plus d'un générateur de hasard qui pourrait mal fonctionner.
+\end{itemize}
+Sur un lot corrigé, l'attaque essaie 163 réseaux sans trouver la clé (\cref{cap-07_corrige_echec.png}).
+
+Les deux changements sont nécessaires. Avec RFC~6979 seul, environ une signature sur 128 a encore, par pur hasard, un nonce court. Le temps de calcul la trahit toujours, et la clé tombe en 7,2\,secondes (\cref{cap-06_rfc_seul.png}).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\begin{axis}[mviz,width=0.8\linewidth,height=4.6cm,
+  xlabel={nombre de bits nuls au début du nonce},
+  ylabel={gain de temps (\textmu s)},
+  xmin=-0.3,xmax=8.3,ymin=-55,ymax=8,xtick={0,...,8},
+  legend pos=south west]
+  \addplot[sB30] table[x=z,y=ecart]{data/medianes_avant.dat};
+  \addlegendentry{avant correction}
+  \addplot[sLLL] table[x=z,y=ecart]{data/medianes_apres.dat};
+  \addlegendentry{après correction}
+\end{axis}
+\end{tikzpicture}
+\caption{Temps de signature selon la taille du nonce (20\,000 signatures). Avant : plus le nonce est court, plus c'est rapide. Après : aucune différence.}
+\label{fig-medianes}
+\end{figure}
+
+\capture[0.62\linewidth]{07_corrige_echec.png}{Après correction, l'attaque échoue : \fichier{python -m attack lots/lot\_corrige.jsonl}.}
+\capture[0.62\linewidth]{06_rfc_seul.png}{Avec RFC~6979 mais l'ancien calcul, la clé tombe encore.}
+
+\clearpage
+\section{Jusqu'où l'attaque tient}
+Chaque résultat est mesuré sur 20 clés différentes.
+
+\begin{table}[H]\centering
+\setlength{\tabcolsep}{9pt}\renewcommand{\arraystretch}{1.35}\arrayrulecolor{white}
+\begin{tabular}{c c !{\color{white}\vrule width 2pt} c !{\color{white}\vrule width 2pt} c !{\color{white}\vrule width 2pt} c}
+\textbf{bits nuls} & \textbf{minimum} & \textbf{LLL} & \textbf{BKZ-20} & \textbf{BKZ-30} \\[-2pt]
+\textcolor{muted}{\footnotesize par nonce} & \textcolor{muted}{\footnotesize théorique} & & & \\
+8 & 32 & \cellcolor{bAstuce}36 & \cellcolor{bAstuce}35 & \cellcolor{bAstuce}34 \\
+7 & 37 & \cellcolor{bAstuce}46 & \cellcolor{bAstuce}40 & \cellcolor{bAstuce}40 \\
+6 & 43 & \cellcolor{bAstuce}60 & \cellcolor{bAstuce}48 & \cellcolor{bAstuce}46 \\
+5 & 51 & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAstuce}70 & \cellcolor{bAstuce}65 \\
+4 & 64 & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAstuce}100 \\
+3 & 85 & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAvert}\textcolor{muted}{non} \\
+2 & 128 & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAvert}\textcolor{muted}{non} & \cellcolor{bAvert}\textcolor{muted}{non} \\
+\end{tabular}\arrayrulecolor{black}
+\caption{Signatures nécessaires pour retrouver les 20 clés. En vert, l'attaque réussit. En rouge, elle échoue même avec 110 à 200 signatures.}
+\label{tab-seuils}
+\end{table}
+
+\paragraph{Plus le défaut est petit, plus c'est dur.} Avec 6 zéros ou plus, tout marche. Les trois algorithmes trouvent la clé avec à peu près le minimum de signatures (\cref{tab-seuils}). En dessous, les choses se compliquent, comme le montrent les deux graphiques suivants. Ils donnent la part des clés retrouvées selon le nombre de signatures. La ligne pointillée verticale marque le minimum théorique.
+
+\begin{figure}[H]
+\begin{minipage}[c]{0.54\linewidth}\centering
+\begin{tikzpicture}
+\begin{axis}[mviz,width=\linewidth,height=4.3cm,ymin=-3,ymax=103,xmin=40,xmax=205,
+  title={\footnotesize 5 zéros par nonce},
+  xlabel={nombre de signatures},ylabel={clés retrouvées (\%)},
+  legend to name=reussleg,legend columns=4]
+  \addplot[sLLL] table[x=m,y=pct]{data/reussite_B5_lll.dat}; \addlegendentry{LLL}
+  \addplot[sB20] table[x=m,y=pct]{data/reussite_B5_bkz20.dat}; \addlegendentry{BKZ-20}
+  \addplot[sB30] table[x=m,y=pct]{data/reussite_B5_bkz30.dat}; \addlegendentry{BKZ-30}
+  \addplot[sBorne] coordinates {(51.2,-3)(51.2,103)}; \addlegendentry{minimum théorique}
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.42\linewidth}\setlength{\parskip}{4pt}
+\textbf{Avec 5 zéros}, BKZ-20 et BKZ-30 retrouvent toutes les clés avec 65 à 70 signatures, tout près du minimum.
+
+LLL, lui, bloque. Même avec 200 signatures, il ne retrouve que 14 clés sur 20. Ajouter des signatures ne l'aide plus : il lui faut un algorithme plus puissant.
+\end{minipage}
+
+\vspace{4pt}
+\begin{minipage}[c]{0.42\linewidth}\setlength{\parskip}{4pt}
+\textbf{Avec 4 zéros}, LLL ne trouve plus aucune clé. BKZ-20 monte jusqu'à 60\,\% des clés, puis redescend.
+
+Seul BKZ-30 retrouve les 20 clés, avec 100 signatures.
+
+\textbf{Avec 3 ou 2 zéros}, aucun de nos algorithmes n'y arrive. Il faudrait des méthodes bien plus lourdes. Ces limites sont celles que prévoit la théorie.
+\end{minipage}\hfill
+\begin{minipage}[c]{0.54\linewidth}\centering
+\begin{tikzpicture}
+\begin{axis}[mviz,width=\linewidth,height=4.3cm,ymin=-3,ymax=103,xmin=40,xmax=205,
+  title={\footnotesize 4 zéros par nonce},
+  xlabel={nombre de signatures},ylabel={clés retrouvées (\%)}]
+  \addplot[sLLL] table[x=m,y=pct]{data/reussite_B4_lll.dat};
+  \addplot[sB20] table[x=m,y=pct]{data/reussite_B4_bkz20.dat};
+  \addplot[sB30] table[x=m,y=pct]{data/reussite_B4_bkz30.dat};
+  \addplot[sBorne] coordinates {(64,-3)(64,103)};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+\vspace{4pt}\centering\pgfplotslegendfromname{reussleg}
+\caption{Part des clés retrouvées (sur 20) selon le nombre de signatures, avec 5 puis 4 zéros par nonce.}
+\label{fig-reussite}
+\end{figure}
+
+\paragraph{Notre LLL contre celui de FLINT.} Les deux donnent le même résultat. Mais FLINT est environ 100 fois plus rapide. Notre version calcule avec des nombres exacts, et ces nombres deviennent énormes.
+
+\paragraph{Mesures bruitées.} Dans la réalité, les mesures de temps ne sont jamais parfaites. Nous avons donc ajouté du bruit à des temps simulés, sur 4\,000 signatures. L'attaque tient tant que le bruit reste faible, environ une demi-étape de calcul, puis elle échoue. Notre vrai lot est plus bruité, et pourtant il cède. Il contient cinq fois plus de signatures. Et le bruit réel ralentit parfois une signature, mais ne l'accélère presque jamais : les plus rapides restent donc fiables.
+
+\paragraph{Une vraie faille : PuTTY.} Cette attaque n'est pas théorique. De 2017 à 2024, le logiciel PuTTY fabriquait des nonces qui commençaient toujours par 9 zéros (courbe P-521). Avec la même attaque, nous retrouvons la clé à partir de 70 signatures.
+
+\needspace{14\baselineskip}
+\section{Conclusion}
+Ce projet montre qu'il ne faut presque rien pour casser ECDSA. Si chaque nonce a quelques bits prévisibles, une centaine de signatures suffit à retrouver la clé privée. Et même quand les nonces sont bien tirés, le temps de calcul peut les trahir : un écart de quelques millionièmes de seconde nous a suffi pour repérer les bons.
+
+Pour s'en protéger, il faut donc deux choses à la fois. Les nonces doivent être tirés correctement, et la signature doit prendre toujours le même temps. Avec ces deux corrections, notre attaque ne trouve plus rien.
+
+Notre travail a deux limites. Nous avons mesuré les temps sur notre propre programme et non sur une vraie carte ou un vrai serveur, et les défauts de seulement 2 ou 3 bits restent hors de portée de nos algorithmes.
+
+\paragraph{Répartition du travail.} \afaire{nom} : \afaire{rôle}, \afaire{nom} : \afaire{rôle}, \afaire{nom} : \afaire{rôle}. Dépôt Git : \afaire{lien}.
+
+\section*{Petit glossaire}
+\begin{description}[leftmargin=0pt,itemsep=1pt,font=\normalfont\bfseries]
+  \item[Attaque temporelle] Attaque qui exploite le temps que met un calcul pour en déduire un secret.
+  \item[Bit] Chiffre binaire (0 ou 1). Un nombre de 256 bits s'écrit avec 256 chiffres binaires.
+  \item[BKZ] Algorithme de réduction de réseau plus puissant que LLL, mais plus lent. Le nombre (20, 30) indique sa puissance.
+  \item[Clé privée, clé publique] La clé privée $\secret$ sert à signer et doit rester secrète. La clé publique $\pubkey$ en est déduite et permet à tous de vérifier une signature.
+  \item[Courbe elliptique, P-256] Objet mathématique sur lequel ECDSA fait ses calculs. P-256 est la courbe standard la plus utilisée (nombres de 256 bits).
+  \item[ECDSA] Méthode de signature numérique très répandue (sites web, SSH, cryptomonnaies).
+  \item[Échelle de Montgomery] Façon de faire le calcul principal d'ECDSA en un nombre d'étapes fixe, pour que le temps ne révèle rien.
+  \item[FLINT] Bibliothèque de calcul mathématique rapide, utilisée ici comme référence.
+  \item[LLL] Algorithme classique de réduction de réseau (1982), rapide mais limité.
+  \item[Nonce] Nombre secret tiré au hasard pour chaque signature. Il ne doit jamais être réutilisé ni être prévisible, même partiellement.
+  \item[Réseau] Grille régulière de points dans un espace à beaucoup de dimensions.
+  \item[Réduction de réseau] Recherche, dans un réseau, de points proches de l'origine. C'est là que l'attaque cache la clé.
+  \item[RFC 6979] Norme qui fabrique le nonce à partir de la clé et du message, sans dépendre d'un générateur de hasard.
+  \item[Signature] Preuve qu'un message vient bien du détenteur de la clé privée. En ECDSA, c'est une paire de nombres $(r,s)$.
+\end{description}
+
+\end{document}

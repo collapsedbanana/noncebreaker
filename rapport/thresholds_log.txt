@@ -1,7 +1,0 @@
-Seuils ECDSA P-256, modele=msb_zero, 3 cles par point
-  B    m  dim  reussite  borne 256/B  t/attaque
- 20   14   16     100%           13       7.8s
- 16   17   19     100%           16      16.0s
- 14   20   22     100%           19      32.2s
- 12   20   22       0%           22      31.2s
- 12   24   26     100%           22      69.4s

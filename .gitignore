@@ -18,3 +18,12 @@ venv/
 Thumbs.db
 .idea/
 .vscode/
+
+# LaTeX
+*.aux
+*.log
+*.out
+*.toc
+*.blg
+*.bbl
+
